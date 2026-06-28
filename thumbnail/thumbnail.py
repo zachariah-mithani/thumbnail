@@ -1,4 +1,4 @@
-import os, json
+import os, json, subprocess
 from random import randint 
 
 
@@ -50,13 +50,18 @@ def generate_thumbnail(input, output, options):
         options['trim'] = ''
 
 
+    # Build the geometry args as DISCRETE tokens (a list), never a concatenated shell string,
+    # so width/height are passed to `convert` as literal arguments — see the subprocess.run
+    # calls below.
     if options['type'] == 'thumbnail':
-        imgcommand = '-geometry '+options['height']+' -extent '+options['width']+'X'+options['height']
-        vidcommand = ''
+        imgcommand = ['-geometry', options['height'], '-extent', options['width']+'X'+options['height']]
+        vidcommand = []
     elif options['type']:
-        imgcommand = ''
-        vidcommand = ''
-    
+        imgcommand = []
+        vidcommand = []
+
+    trim_args = ['-trim'] if options['trim'] == '-trim' else []
+
     # print(options)
 
     # print(input_ext, output_ext)
@@ -97,21 +102,31 @@ def generate_thumbnail(input, output, options):
         filetype = 'image'
     
         
+    # SECURITY (CWE-78): run the external tools via subprocess with an ARGUMENT LIST and no
+    # shell, so user-controlled values (input / output / width / height / quality) are passed as
+    # literal arguments. The previous code concatenated them into a string run by os.system, so a
+    # filename or option containing shell metacharacters (`;`, `$(...)`, backticks, …) executed
+    # arbitrary commands.
     if filetype == 'video':
-        command = 'ffmpeg -y -i '+input+' -vf thumbnail '+vidcommand+' -frames:v 1 '+output
-        # print(command)
-        os.system(command)
+        subprocess.run(
+            ['ffmpeg', '-y', '-i', input, '-vf', 'thumbnail', *vidcommand, '-frames:v', '1', output],
+            check=False,
+        )
     elif filetype == 'image':
-        command = 'convert '+options['trim']+' -quality '+options['quality']+' '+imgcommand+' -colorspace RGB '+input+'[0] '+output
-        os.system(command)
+        subprocess.run(
+            ['convert', *trim_args, '-quality', options['quality'], *imgcommand,
+             '-colorspace', 'RGB', input + '[0]', output],
+            check=False,
+        )
     elif filetype == 'other':
 
         tmppath = './' + str(randint(1000, 9999)) + '.pdf'
-        command = 'unoconv -e PageRange=1 -o '+tmppath+' '+input
-        os.system(command)
-        command = 'convert '+options['trim']+' -quality '+options['quality']+' '+imgcommand+' -colorspace RGB '+tmppath+'[0] '+output
-        # print(command)
-        os.system(command)
+        subprocess.run(['unoconv', '-e', 'PageRange=1', '-o', tmppath, input], check=False)
+        subprocess.run(
+            ['convert', *trim_args, '-quality', options['quality'], *imgcommand,
+             '-colorspace', 'RGB', tmppath + '[0]', output],
+            check=False,
+        )
         os.remove(tmppath)
-        
+
     return True
